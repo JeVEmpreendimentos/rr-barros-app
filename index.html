@@ -201,7 +201,7 @@ button,input,select,textarea{font-family:inherit;font-size:16px;color:var(--text
       <button type="button" class="olho" onclick="verSenha('lg-pass',this)"><i class="ti ti-eye"></i></button></div></div>
     <button class="btn p" id="lg-btn" onclick="entrar()"><i class="ti ti-login-2"></i>Entrar</button>
     <div class="brow" style="margin-top:9px"><button class="btn" id="lg-baixar" onclick="baixarUsuarios()">
-      <i class="ti ti-cloud-download"></i>Baixar usuários agora</button></div>
+      <i class="ti ti-cloud-download"></i>Testar a conexão</button></div>
     <div class="al ae" id="lg-err"><i class="ti ti-alert-circle"></i><span></span></div>
     <div class="al ai" id="lg-info"><i class="ti ti-info-circle"></i><span></span></div>
     <div class="al aw" id="lg-diag"><i class="ti ti-stethoscope"></i><span></span></div>
@@ -469,7 +469,7 @@ button,input,select,textarea{font-family:inherit;font-size:16px;color:var(--text
    Companheiro do sistema de Relatório Fotográfico. Funciona offline e
    sincroniza pela mesma tabela na nuvem usada pelo computador.
    ====================================================================== */
-const APP_VERSION = '20261203-049';
+const APP_VERSION = '20261231-055';
 
 /* ======================================================================
    CONFIGURAÇÃO DA NUVEM — preencha UMA VEZ, antes de publicar o app.
@@ -478,8 +478,8 @@ const APP_VERSION = '20261203-049';
    abre o link e vê direto a tela de usuário e senha.
    ====================================================================== */
 const NUVEM = {
-  url    : 'https://qjxqhdmfrsoetuobklps.supabase.co',
-  key    : 'sb_publishable_3UnSTEHZYCfxD8HPTt-zDg_awxtDNbF',
+  url    : 'https://wfcblpogqfbdamhbdahy.supabase.co',
+  key    : 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6IndmY2JscG9ncWZiZGFtaGJkYWh5Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODU4NjMwNjgsImV4cCI6MjEwMTQzOTA2OH0.RaON315EjpvklUgHf5A47F0i_hD4ScT4UEvW3kODVKE',
   tabela : 'rrb_registros',
   org    : 'RRBARROS',
   empresa: 'RR BARROS SERVIÇOS E CONSTRUÇÕES LTDA'
@@ -491,7 +491,7 @@ const STORES=['furos','relatorios','equipes','servicos','historico','dispositivo
 /* 'imagens' guarda os bytes das fotos e NUNCA sobe pela tabela: as imagens vao para o Storage.
    'minis' guarda so a miniatura de tela (uns 20 KB) e tambem fica no aparelho. */
 const SYNC_STORES=['furos','relatorios','equipes','servicos','historico','dispositivos','usuarios','fotos'];
-const BUCKET='fotos';
+const BUCKET='rrbarros-fotos';
 let db=null;
 
 /* Atalhos de busca. Sem eles, achar a imagem de UMA foto obrigava o aparelho a
@@ -788,55 +788,26 @@ async function entrar(){
   if(!login||!senha){ alerta('lg-err','Informe o usuário e a senha.'); return; }
   const btn=$('lg-btn'); btn.disabled=true; btn.innerHTML='<i class="ti ti-loader-2"></i>Verificando...';
   try{
-    let us=await dbGetAll('usuarios');
-    if(!us.length && conectado() && navigator.onLine){
-      try{ await baixar(); us=await dbGetAll('usuarios'); }catch(e){ console.warn(e); }
-    }
-    if(!us.length){
-      alerta('lg-err', conectado()
-        ? 'Este aparelho ainda não recebeu a lista de usuários. Toque em <b>Baixar usuários agora</b> para ver o que está impedindo.'
-        : 'Este app ainda não foi ligado ao sistema do escritório. Toque 5 vezes em “versão”, no rodapé, para configurar.', 0);
-      pintarDiagnostico(false);
-      return;
-    }
-    const achar = lista => lista.find(x=>(x.login||'').toLowerCase()===login);
-    const confere = x => x && x.hash === hashSenha(senha, x.salt);
-    let u = achar(us);
-
-    /* Não dá para dizer "senha errada" sem antes garantir que a lista deste
-       aparelho está em dia. Um usuário cadastrado depois da última sincronização
-       simplesmente não está aqui, e uma senha trocada no escritório ainda está
-       com o valor velho — nos dois casos a tela dizia "incorretos" para quem
-       tinha digitado tudo certo. Com internet, a lista é buscada inteira e a
-       conferência é refeita antes de acusar qualquer coisa. */
-    let refez = false, falhaRede = '';
-    if(!confere(u) && conectado() && navigator.onLine){
-      btn.innerHTML = '<i class="ti ti-loader-2"></i>Atualizando usuários...';
+    let u=null, naNuvem=false;
+    if(conectado() && navigator.onLine){
       try{
-        await puxarUsuarios();
-        us = await dbGetAll('usuarios');
-        u = achar(us);
-        refez = true;
-      }catch(e){ falhaRede = e && (e.message || String(e)); console.warn('nao deu para atualizar usuarios', e); }
+        btn.innerHTML='<i class="ti ti-loader-2"></i>Conferindo na nuvem...';
+        const r=await entrarNaNuvem(login,senha); naNuvem=true;
+        if(!r.ok){ alerta('lg-err', MOTIVO_LOGIN[r.motivo]||MOTIVO_LOGIN.senha, 0); $('lg-pass').value=''; return; }
+        LOGIN_ESPERA=null;
+        u=await usuarioGuardar(r.usuario);
+      }catch(e){ if(naNuvem) throw e; console.warn('sem nuvem no login', e); }
     }
-
-    if(!confere(u)){
-      $('lg-pass').value = '';
-      if(!u && !refez && !navigator.onLine){
-        alerta('lg-err','Usuário não encontrado neste aparelho, e ele está <b>sem internet</b> para conferir. '
-          + 'Conecte-se e tente de novo — se o cadastro é novo, ele só chega aqui com rede.', 0);
-      } else if(!u){
-        alerta('lg-err','Usuário <b>'+esc(login)+'</b> não existe no sistema'
-          + (refez ? ' (a lista acabou de ser atualizada do escritório).' : '.')
-          + ' Confira o nome de usuário com o gestor.', 0);
-      } else {
-        alerta('lg-err','Senha incorreta'
-          + (refez ? ' — a lista foi atualizada agora e a senha continua não batendo.' : '.')
-          + (falhaRede ? ' Não deu para falar com a nuvem: '+esc(falhaRede) : ''), 0);
+    if(!naNuvem){
+      /* Sem internet: vale quem já entrou neste aparelho. */
+      u=(await dbGetAll('usuarios')).find(x=>(x.login||'').toLowerCase()===login);
+      if(!u || !u.hash || u.hash!==hashSenha(senha,u.salt)){
+        alerta('lg-err', u && u.hash ? MOTIVO_LOGIN.senha : 'Sem internet, só entra quem já usou este aparelho. Conecte e tente de novo.', 0);
+        $('lg-pass').value=''; return;
       }
-      return;
+      if(u.ativo===false){ alerta('lg-err', MOTIVO_LOGIN.desativado); return; }
+      if(conectado()){ guardarCracha(''); LOGIN_ESPERA={login:u.login, senha}; }
     }
-    if(u.ativo===false){ alerta('lg-err','Este usuário está desativado. Procure o gestor.'); return; }
     USUARIO=u;
     ID.nome=u.nome; ID.login=u.login; ID.perfil=u.perfil||'b';
     if(u.equipe) ID.equipe=u.equipe;
@@ -845,9 +816,27 @@ async function entrar(){
     salvarCfg();
     await registrarDispositivo();
     await preencherListas();
-    pintarQuem(); ir('inicio'); ligarAutoEsvaziar();
+    pintarQuem(); ir('inicio'); ligarRotinas();
   }catch(err){ alerta('lg-err','Erro ao entrar: '+esc(err.message||err)); }
   finally{ btn.disabled=false; btn.innerHTML='<i class="ti ti-login-2"></i>Entrar'; }
+}
+/* Ligadas uma vez só, ao abrir já logado ou logo depois do login. */
+let ROTINAS=false;
+function ligarRotinas(){
+  if(ROTINAS){ if(navigator.onLine) sincronizar(true); return; }
+  ROTINAS=true;
+  if(navigator.onLine) sincronizar(true);
+  setInterval(()=>{ if(!document.hidden) sincronizar(true); }, 60000);
+  /* o endereço das fotos vai sendo completado de fundo, sem atrapalhar */
+  setTimeout(completarCarimbos, 8000);
+  setInterval(()=>{ if(!document.hidden && navigator.onLine) completarCarimbos(2); }, 45000);
+  ligarAutoEsvaziar();
+  registrarDispositivo().catch(()=>{});
+  setTimeout(supBuscarComandos, 15000);
+  setInterval(()=>{ if(!document.hidden) supBuscarComandos(); }, 60000);
+  pintarTrava();
+  if(navigator.onLine) conferirTrava();
+  setInterval(()=>{ if(!document.hidden && navigator.onLine) conferirTrava(); }, 300000);
 }
 async function restaurarSessao(){
   const login=localStorage.getItem('rrbapp_sessao'); if(!login) return false;
@@ -860,7 +849,8 @@ async function restaurarSessao(){
 function sair(){
   confirmarSheet('Sair desta conta',
     'Você voltará para a tela de login. Os lançamentos guardados neste aparelho <b>não são apagados</b>.',
-    ()=>{ localStorage.removeItem('rrbapp_sessao'); USUARIO=null; location.reload(); });
+    async()=>{ try{ if(navigator.onLine && conectado()) await Promise.race([enviar(), esperar(8000)]); }catch(e){}
+      localStorage.removeItem('rrbapp_sessao'); USUARIO=null; LOGIN_ESPERA=null; guardarCracha(''); location.reload(); });
 }
 
 /* --------------------------- CONFIG LOCAL ------------------------------- */
@@ -979,6 +969,132 @@ function comprimir(file,maxW,q){
   return abrirFoto(file, maxW).then(img=>telaDe(img, maxW).toDataURL('image/jpeg', q||0.66));
 }
 
+/* ---------------- Sessão na nuvem (crachá) ----------------
+   Nesta nuvem cada sistema só enxerga os próprios dados, e só depois do login.
+   rrb_entrar confere usuário e senha no servidor e devolve um crachá; ele vai no
+   cabeçalho x-rrb-token de cada chamada e se renova sozinho enquanto é usado. */
+const CRACHA_KEY = 'rrbapp_cracha';
+let CRACHA = localStorage.getItem(CRACHA_KEY) || '', CRACHA_EM = 0;
+let LOGIN_ESPERA = null;   /* entrou sem internet: usado uma vez quando a rede volta; só na memória */
+function guardarCracha(t){ CRACHA = t || ''; CRACHA_EM = t ? Date.now() : 0;
+  if(t) localStorage.setItem(CRACHA_KEY, t); else localStorage.removeItem(CRACHA_KEY); }
+async function nuvemRpc(nome, corpo){
+  const r = await comPrazo((SYNC.url||'').replace(/\/+$/,'')+'/rest/v1/rpc/'+nome, {method:'POST',
+    headers:{apikey:SYNC.key, Authorization:'Bearer '+SYNC.key, 'Content-Type':'application/json', 'x-rrb-token':CRACHA||''},
+    body:JSON.stringify(corpo||{})}, 30000);
+  if(!r.ok) throw new Error('HTTP '+r.status);
+  return r.json();
+}
+/* {ok:true, usuario} ou {ok:false, motivo:'senha'|'espera'|'desativado'}. Sem rede, lança erro. */
+async function entrarNaNuvem(login, senha){
+  const r = await nuvemRpc('rrb_entrar', {p_login:login, p_senha:senha});
+  if(r && r.ok && r.token) guardarCracha(r.token);
+  return r || {ok:false, motivo:'senha'};
+}
+function erroSessao(){ const e = new Error('Sua sessão na nuvem venceu. Saia e entre de novo com internet. Nada foi perdido.'); e.sessao = true; return e; }
+/* Sem crachá válido o servidor responde "vazio" em vez de erro: por isso a sessão é
+   conferida antes, para nunca mostrar "em dia" sem ter enviado nem recebido nada. */
+async function garantirCracha(){
+  if(CRACHA && Date.now()-CRACHA_EM < 600000) return;
+  if(CRACHA){
+    const c = CRACHA;
+    if(await nuvemRpc('rrb_sessao') === true){ CRACHA_EM = Date.now(); return; }
+    if(CRACHA !== c) return garantirCracha();   /* alguém entrou de novo durante a conferência */
+    guardarCracha('');
+  }
+  if(LOGIN_ESPERA){
+    const l = LOGIN_ESPERA, r = await entrarNaNuvem(l.login, l.senha);
+    LOGIN_ESPERA = null;
+    if(r.ok) return;
+  }
+  throw erroSessao();
+}
+async function usuarioGuardar(u){
+  const rec = {...u}; delete rec.id;
+  const local = (await dbGetAll('usuarios')).find(x=>x.uid===rec.uid);
+  if(local){ rec.id = local.id; await _rawPut('usuarios', rec); } else rec.id = await _rawAdd('usuarios', rec);
+  return rec;
+}
+function cuidaDeUsuarios(u){ return !!u && (u.perfil==='g' || u.perfil==='adm'); }
+/* Quem não cuida de usuários só grava o próprio; o resto o servidor recusaria,
+   travando a fila inteira. */
+function filaPermitida(f){ return !USUARIO ? f : f.filter(i=> i.store!=='usuarios' || cuidaDeUsuarios(USUARIO) || i.uid===USUARIO.uid); }
+const MOTIVO_LOGIN = {senha:'Usuário ou senha incorretos.',
+  espera:'Muitas tentativas erradas. Espere 15 minutos e tente de novo.',
+  desativado:'Este usuário está desativado. Procure o gestor.'};
+
+/* ---- Mudança de nuvem: projeto próprio -> projeto Empresas ----
+   Os links das fotos foram gravados com o endereço antigo. Aqui eles passam a
+   apontar para o bucket novo, sem mexer em _ts. */
+const NUVEM_ANTIGA = 'qjxqhdmfrsoetuobklps';
+const FOTOS_DE   = 'https://' + NUVEM_ANTIGA + '.supabase.co/storage/v1/object/public/fotos/';
+const FOTOS_PARA = 'https://wfcblpogqfbdamhbdahy.supabase.co/storage/v1/object/public/rrbarros-fotos/';
+const COPIA_DESDE = Date.parse('2026-12-30T00:00:00Z');   /* começo da cópia: o que mudou daí em diante é conferido */
+const ATRASADOS_KEY = 'rrbapp_atrasados';
+function linksNovos(o){
+  const s = JSON.stringify(o);
+  return s && s.includes(FOTOS_DE) ? JSON.parse(s.split(FOTOS_DE).join(FOTOS_PARA)) : o;
+}
+async function migrarNuvemLocal(){
+  const CH = 'rrbapp_nuvem_empresas_v1';
+  if(localStorage.getItem(CH)) return 0;
+  let n = 0;
+  const recentes = [];
+  for(const st of SYNC_STORES){
+    await new Promise((res,rej)=>{
+      const tx = db.transaction(st,'readwrite'), q = tx.objectStore(st).openCursor();
+      tx.oncomplete = ()=>res(); tx.onerror = tx.onabort = ()=>rej(tx.error || new Error('mudança de nuvem'));
+      q.onsuccess = ()=>{
+        const c = q.result; if(!c) return;
+        const r = c.value, novo = linksNovos(r);
+        if(novo !== r){ c.update(novo); n++; }
+        if((r._ts||0) > COPIA_DESDE && r.uid && st !== 'usuarios') recentes.push([st, r.uid]);
+        c.continue();
+      };
+    });
+  }
+  localStorage.setItem(ATRASADOS_KEY, JSON.stringify(recentes));
+  /* volta a marca dois dias: pega o que outro aparelho mandou por último para a nuvem velha */
+  const m = _cursorLer(localStorage.getItem(PULL_KEY)), t = Date.parse(m.ts);
+  if(t > 172800000) localStorage.setItem(PULL_KEY, _cursorGravar(new Date(t-172800000).toISOString(), ''));
+  localStorage.setItem(CH, '1');
+  return n;
+}
+/* A versão anterior ainda conversava com a nuvem velha segundos antes de se trocar
+   por esta. O que mudou neste aparelho desde a cópia é comparado com a nuvem nova e
+   só volta para a fila se lá faltar ou estiver mais antigo: nada novo é atropelado. */
+let ATRASADOS_RODANDO = false;
+async function conferirAtrasados(){
+  if(ATRASADOS_RODANDO) return;
+  ATRASADOS_RODANDO = true;
+  try{
+    const mapas = {};
+    let l; try{ l = JSON.parse(localStorage.getItem(ATRASADOS_KEY)||'[]'); }catch(e){ l = []; }
+    while(l.length){
+      const parte = l.slice(0,40);
+      const lista = parte.map(x=>'"'+String(x[1]).replace(/["\\]/g,'')+'"').join(',');
+      const la = new Map((await (await syncFetch(`${SYNC.tabela}?select=uid,deletado,marca:dados->>_ts&org=eq.${encodeURIComponent(SYNC.org)}&uid=in.(${encodeURIComponent(lista)})`, {method:'GET'})).json()).map(x=>[x.uid,x]));
+      for(const [st, uid] of parte){
+        if(!mapas[st]) mapas[st] = new Map((await dbGetAll(st)).map(x=>[x.uid,x]));
+        const rec = mapas[st].get(uid), nu = la.get(uid);
+        if(!rec || (nu && nu.deletado)) continue;
+        let manda = !nu || Number(nu.marca||0) < (rec._ts||0);
+        /* foto que subiu só para a nuvem velha: a imagem continua no aparelho e sobe de novo */
+        if(st==='fotos' && rec.enviada && rec.url && Date.parse(rec.enviadaEm||'') > COPIA_DESDE){
+          const im = await dbUm('imagens','fotoUid',uid);
+          if(im && (im.carimbada || im.original) && !(await comPrazo(rec.url, {method:'HEAD', cache:'no-store'}, 20000)).ok){
+            await _rawPut('fotos', {...rec, enviada:false}); manda = false;   /* a ficha vai junto quando a foto subir */
+          }
+        }
+        if(manda) fila(st, uid, false);
+      }
+      l = l.slice(40);
+      localStorage.setItem(ATRASADOS_KEY, JSON.stringify(l));
+    }
+    localStorage.removeItem(ATRASADOS_KEY);
+  } finally { ATRASADOS_RODANDO = false; }
+}
+
 /* ---------------------------- SINCRONIZAÇÃO ----------------------------- */
 /* Nenhum pedido à nuvem pode ficar pendurado: no sinal fraco dos dados móveis
    uma conexão que não responde segurava o envio para sempre, em silêncio, e o
@@ -996,9 +1112,11 @@ async function comPrazo(url, opts, ms){
 }
 async function syncFetch(caminho,opts){
   opts=opts||{};
+  await garantirCracha();
   const ms = opts.method==='POST' ? 90000 : 60000;
   const r=await comPrazo((SYNC.url||'').replace(/\/+$/,'')+'/rest/v1/'+caminho,{...opts,
-    headers:{apikey:SYNC.key,Authorization:'Bearer '+SYNC.key,'Content-Type':'application/json',...(opts.headers||{})}}, ms);
+    headers:{apikey:SYNC.key,Authorization:'Bearer '+SYNC.key,'x-rrb-token':CRACHA,'Content-Type':'application/json',...(opts.headers||{})}}, ms);
+  if(r.status===401||r.status===403) CRACHA_EM=0;   /* confere a sessão na próxima */
   if(!r.ok) throw new Error('HTTP '+r.status+' · '+(await r.text()).slice(0,160));
   return r;
 }
@@ -1011,11 +1129,107 @@ async function enviar(){
   try{ return await _enviarFila(); }
   finally{ ENVIANDO=0; pintarChip(); }
 }
+/* Excluir tira do sistema, não do banco (pedido de 30/12/2026).
+   Antes a exclusão regravava o registro com o conteúdo VAZIO: a linha ficava
+   na nuvem, mas não havia mais o que recuperar. Agora só a marca "deletado"
+   muda; o conteúdo que estava no banco continua lá. */
+async function marcarExcluidos(uids){
+  if(uids.length) CRACHA_EM = 0;   /* sem sessão o servidor não acusa erro ao marcar: confere antes */
+  for(let i=0;i<uids.length;i+=40){
+    const lista = uids.slice(i,i+40).map(u=>'"'+String(u).replace(/["\\]/g,'')+'"').join(',');
+    await syncFetch(`${SYNC.tabela}?org=eq.${encodeURIComponent(SYNC.org)}&uid=in.(${encodeURIComponent(lista)})`, {
+      method:'PATCH', headers:{Prefer:'return=minimal'},
+      body:JSON.stringify({deletado:true, atualizado_em:new Date().toISOString()})
+    });
+  }
+}
+/* O que foi excluído neste celular fica guardado à parte até chegar à Lixeira do
+   escritório: a ficha inteira e, se a foto ainda não tinha subido, a imagem.
+   É outro banco do navegador de propósito: mudar a versão do principal
+   impediria o app de abrir se fosse preciso voltar à versão anterior. */
+let _EXC_DB = null;
+function excDB(){
+  return _EXC_DB || (_EXC_DB = new Promise((res,rej)=>{
+    const q = indexedDB.open('RRBARROS_APP_EXCLUIDOS', 1);
+    q.onupgradeneeded = ()=>q.result.createObjectStore('itens', {keyPath:'uid'});
+    q.onsuccess = ()=>res(q.result);
+    q.onerror = ()=>{ _EXC_DB = null; rej(q.error); };
+  }));
+}
+async function excOp(modo, fn){
+  const d = await excDB();
+  return new Promise((res,rej)=>{
+    const tx = d.transaction('itens', modo), q = fn(tx.objectStore('itens'));
+    tx.oncomplete = ()=>res(q && q.result);
+    tx.onerror = tx.onabort = ()=>rej(tx.error || new Error('falha no guardado de excluídos'));
+  });
+}
+const excPega   = uid=>excOp('readonly',  s=>s.get(uid));
+const excPoe    = it =>excOp('readwrite', s=>s.put(it));
+const excTira   = uid=>excOp('readwrite', s=>s.delete(uid));
+const excChaves = ()=> excOp('readonly',  s=>s.getAllKeys());
+/* Guarda ANTES de tirar da tela. Se não der para guardar, lança erro e nada é excluído. */
+async function guardarExcluido(store, rec, descricao, motivo, lote){
+  const registro = {...rec}; delete registro.id;
+  let imagem = '';
+  if(store==='fotos' && !(rec.enviada && rec.url)){
+    const im = await dbUm('imagens','fotoUid',rec.uid);
+    imagem = (im && (im.carimbada || im.original)) || '';
+  }
+  await excPoe({uid:rec.uid, store, imagem, naLixeira:false, ficha:{
+    uid:'lx_'+store+'_'+rec.uid, origem:store, refUid:rec.uid, registro, lote:lote||'',
+    descricao, motivo:motivo||'', excluidoPor:ID.nome||'campo', excluidoLogin:ID.login||'',
+    excluidoEm:new Date().toISOString(), maquina:ID.dispositivo||'Celular', _ts:Date.now(), _user:ID.nome||'campo'}});
+}
+function linhaLixeira(ficha){
+  return {uid:ficha.uid, org:SYNC.org, store:'lixeira', dados:ficha, deletado:false, atualizado_em:new Date().toISOString()};
+}
+/* Imagem de foto excluída antes de subir: sobe depois, e o endereço vai para
+   a Lixeira — ou para a própria foto, se o escritório já a repôs. */
+let EXC_SUBINDO = false;
+async function enviarExcluidas(){
+  if(EXC_SUBINDO || !conectado() || !navigator.onLine || !pode('enviar')) return;
+  EXC_SUBINDO = true;
+  try{
+    for(const uid of await excChaves()){
+      const it = await excPega(uid);
+      if(!it) continue;
+      if(!it.naLixeira){   /* a fila se perdeu no caminho: pede de novo */
+        if(!lerFila().some(i=>i.uid===uid)) fila(it.store, uid, true);
+        continue;
+      }
+      if(!it.imagem){ await excTira(uid); continue; }
+      const reg = {...it.ficha.registro};
+      reg.arquivo = stCaminho(reg);
+      reg.url = await stEnviar(reg.arquivo, it.imagem);
+      try{ reg.arquivoMini = stCaminhoMini(reg); reg.urlMini = await stEnviar(reg.arquivoMini, await encolher(it.imagem, MINI_LARGURA, 0.66)); }
+      catch(e){ console.warn('sem miniatura na nuvem', e); }
+      reg.enviada = true; reg.enviadaEm = new Date().toISOString();
+      const novos = {}; for(const k of ['arquivo','url','arquivoMini','urlMini','enviada','enviadaEm']) if(reg[k]!==undefined) novos[k] = reg[k];
+      const base = `${SYNC.tabela}?org=eq.${encodeURIComponent(SYNC.org)}&uid=eq.`;
+      for(const alvo of [it.ficha.uid, uid]){
+        const ln = (await (await syncFetch(base+encodeURIComponent(alvo)+'&select=dados',{method:'GET'})).json())[0];
+        if(!ln || !ln.dados) continue;
+        const dados = alvo===uid ? {...ln.dados, ...novos} : {...ln.dados, registro:{...ln.dados.registro, ...novos}};
+        await syncFetch(base+encodeURIComponent(alvo), {method:'PATCH', headers:{Prefer:'return=minimal'},
+          body:JSON.stringify({dados, atualizado_em:new Date().toISOString()})});
+      }
+      await excTira(uid);
+    }
+  }catch(e){ console.warn('foto excluída sobe na próxima', e); }
+  finally{ EXC_SUBINDO = false; }
+}
 async function _enviarFila(){
+  await conferirAtrasados();
+  gravarFila(filaPermitida(lerFila()));
   const f=lerFila(); if(!f.length) return 0;
-  const lote=[];
+  const lote=[], excluir=[], guardados=[];
   for(const it of f){
-    if(it.del){ lote.push({uid:it.uid,org:SYNC.org,store:it.store,dados:{},deletado:true,atualizado_em:new Date().toISOString()}); continue; }
+    if(it.del){
+      const g = await excPega(it.uid).catch(()=>null);
+      if(g && !g.naLixeira){ lote.push(linhaLixeira(g.ficha)); guardados.push(it.uid); }
+      excluir.push(it.uid); continue;
+    }
     const all=await dbGetAll(it.store);
     const rec=all.find(x=>x.uid===it.uid); if(!rec) continue;
     const limpo={...rec}; delete limpo.id;
@@ -1034,13 +1248,18 @@ async function _enviarFila(){
     await syncFetch(SYNC.tabela,{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=minimal'},
       body:JSON.stringify(lote.slice(i,i+3))});
   }
+  await marcarExcluidos(excluir);
+  for(const uid of guardados){
+    const g = await excPega(uid); if(!g) continue;
+    if(g.imagem) await excPoe({...g, naLixeira:true}); else await excTira(uid);
+  }
   /* Remove só o que foi enviado: um furo salvo durante o envio continua na fila. */
   const enviados=new Map(f.map(i=>[i.store+'|'+i.uid, i.ts]));
   gravarFila(lerFila().filter(i=>{
     const t=enviados.get(i.store+'|'+i.uid);
     return !(t!==undefined && i.ts<=t);
   }));
-  return lote.length;
+  return lote.length - guardados.length + excluir.length;
 }
 /* ---- lista de usuários, do zero ---------------------------------------
    O `baixar()` é incremental: ele só pede o que mudou depois da última
@@ -1092,9 +1311,10 @@ async function _paginaSync(ts, uid, limite){
   const base = `${SYNC.tabela}?select=*&org=eq.${encodeURIComponent(SYNC.org)}`;
   if(_cursorModo === 'par'){
     try{
-      return await (await syncFetch(base + `&${_cursorFiltro(ts, uid)}`
+      return await (await syncFetch(base + `&atualizado_em=gte.${encodeURIComponent(ts)}&${_cursorFiltro(ts, uid)}`
         + `&order=atualizado_em.asc,uid.asc&limit=${limite}`, {method:'GET'})).json();
     }catch(e){
+      if(!/^HTTP /.test(String(e && e.message))) throw e;   /* sem rede ou sem sessão não é recusa do filtro */
       console.warn('filtro composto recusado; modo simples', e);
       _cursorModo = 'simples';
     }
@@ -1126,7 +1346,34 @@ function repararMarcaUmaVez(){
     return true;
   }catch(e){ return false; }
 }
+/* Grava o que veio da nuvem, conferindo o registro como ele está NESTE instante.
+   A baixada compara com uma lista montada no começo da rodada; se uma foto
+   terminava de subir no meio dela, a versão antiga da ficha (sem o endereço do
+   arquivo) era gravada por cima da nova, e a foto ficava na nuvem sem ninguém
+   saber dela. Leitura e gravação vão numa transação só. */
+function _gravarDaNuvem(store, rec, instante, forcar){
+  return new Promise((res, rej)=>{
+    const tx = db.transaction(store,'readwrite'), os = tx.objectStore(store);
+    let saida = {rec, pulou:false, devolver:false};
+    tx.oncomplete = ()=>res(saida);
+    tx.onerror = tx.onabort = ()=>rej(tx.error || new Error('falha ao gravar o que veio da nuvem'));
+    const q = os.get(rec.id);
+    q.onsuccess = ()=>{
+      const a = q.result;
+      if(a && a.uid === rec.uid){
+        if(!forcar && (a._ts||0) > instante + 1500){ saida = {rec:a, pulou:true, devolver:false}; return; }
+        /* mesma foto, e só aqui se sabe onde o arquivo está: não esquecer */
+        if(store === 'fotos' && a.url && !rec.url && a.dataHora === rec.dataHora){
+          for(const k of ['enviada','url','urlMini','arquivo','arquivoMini','enviadaEm']) if(a[k] !== undefined) rec[k] = a[k];
+          saida.devolver = true;
+        }
+      }
+      os.put(rec);
+    };
+  });
+}
 async function baixar(){
+  await garantirCracha();
   repararMarcaUmaVez();
   let {ts, uid} = _cursorLer(localStorage.getItem(PULL_KEY));
   let total=0,rodadas=0;
@@ -1171,9 +1418,15 @@ async function baixar(){
         total++; continue;
       }
       if(local && (local._ts||0) > new Date(ln.atualizado_em).getTime()+1500) continue;
-      const rec={...(ln.dados||{}),uid:ln.uid};
+      const rec=linksNovos({...(ln.dados||{}),uid:ln.uid});
       /* Cada aparelho tem seus próprios ids locais — o vínculo real é o uid da medição. */
-      if(local){ rec.id=local.id; await _rawPut(ln.store,rec); _m.set(ln.uid, rec); }
+      if(local){
+        rec.id=local.id;
+        const g = await _gravarDaNuvem(ln.store, rec, new Date(ln.atualizado_em).getTime(), false);
+        _m.set(ln.uid, g.rec);
+        if(g.pulou) continue;
+        if(g.devolver) fila(ln.store, ln.uid, false);
+      }
       else { delete rec.id; rec.id = await _rawAdd(ln.store,rec); _m.set(ln.uid, rec); }
       total++;
     }
@@ -1193,6 +1446,7 @@ async function sincronizar(silencioso){
     const env=await enviar();
     localStorage.setItem('rrbapp_quando',new Date().toISOString());
     localStorage.removeItem('rrbapp_erro');
+    enviarExcluidas();   /* de fundo: não segura a sincronização */
     let bai=0;
     if(!(BAIXANDO && Date.now()-BAIXANDO<900000)){
       BAIXANDO=Date.now(); pintarChip();
@@ -1206,7 +1460,7 @@ async function sincronizar(silencioso){
   }catch(err){
     console.error(err);
     localStorage.setItem('rrbapp_erro', String(err && err.message || err));
-    if(!silencioso) alerta('e-err','Não foi possível sincronizar: '+esc(err.message||err)+'<br>Verifique a internet e tente de novo. Nada foi perdido.',9000);
+    if(!silencioso) alerta('e-err','Não foi possível sincronizar: '+esc(err.message||err)+(err&&err.sessao?'':'<br>Verifique a internet e tente de novo. Nada foi perdido.'),9000);
   }finally{ window._sincNaVez=0; pintarChip(); pintarEnvio(); }
 }
 function pintarChip(){
@@ -1214,6 +1468,7 @@ function pintarChip(){
   if(!conectado()){ c.className='chip off'; c.innerHTML='<i class="ti ti-cloud-off"></i>Sem conexão'; }
   else if(ENVIANDO||BAIXANDO){ c.className='chip busy'; c.innerHTML='<i class="ti ti-refresh"></i>Enviando'; }
   else if(!navigator.onLine){ c.className='chip pend'; c.innerHTML=`<i class="ti ti-wifi-off"></i>${pend?pend+' na fila':'Offline'}`; }
+  else if(USUARIO && !CRACHA && !LOGIN_ESPERA){ c.className='chip pend'; c.innerHTML=`<i class="ti ti-login-2"></i>Entre de novo${pend?' · '+pend:''}`; }
   else if(pend){ c.className='chip pend'; c.innerHTML=`<i class="ti ti-cloud-up"></i>${pend} p/ enviar`+(localStorage.getItem('rrbapp_erro')?' · tentando':''); }
   else { c.className='chip ok'; c.innerHTML='<i class="ti ti-cloud-check"></i>Em dia'; }
 }
@@ -1703,30 +1958,20 @@ function salvarSetup(){
   SYNC={url, key, tabela:$('st-tab').value.trim()||'rrb_registros',
         org:($('st-org').value.trim()||'RRBARROS').toUpperCase(), empresa:SYNC.empresa};
   salvarCfg();
-  alerta('st-ok','Salvo. Buscando os usuários...');
-  sincronizar(true).then(async()=>{
-    const us=await dbGetAll('usuarios');
-    if(us.length){ alerta('st-ok', us.length+' usuário(s) recebido(s). Pode fazer o login.'); setTimeout(()=>ir('login'),1200); }
-    else alerta('st-err','Conectou, mas nenhum usuário veio. Confira se é o projeto certo e se o sistema do computador já sincronizou.',9000);
-  }).catch(e=>alerta('st-err','Não conectou: '+esc(e.message||e),9000));
+  alerta('st-ok','Salvo. Faça o login.'); setTimeout(()=>ir('login'),1200);
 }
 async function baixarUsuarios(){
   limpa('lg-err','lg-info','lg-diag');
-  const b=$('lg-baixar'); b.disabled=true; b.innerHTML='<i class="ti ti-loader-2"></i>Baixando...';
+  const b=$('lg-baixar'); b.disabled=true; b.innerHTML='<i class="ti ti-loader-2"></i>Testando...';
   try{
     if(!conectado()) throw new Error('Este app não tem a conexão gravada. Toque 5 vezes em “versão” para configurar.');
-    /* lista inteira, não só o que mudou — é isso que conserta aparelho atrasado */
-    await puxarUsuarios();
-    await baixar();
-    const us=await dbGetAll('usuarios');
-    await preencherListas();
-    if(us.length) alerta('lg-info', `<b>${us.length}</b> usuário(s) recebido(s). Pode entrar.`, 0);
-    else alerta('lg-diag','Conectou na nuvem, mas nenhum usuário veio. Peça ao escritório para abrir o sistema no computador e conferir se o indicador do topo mostra <b>Sincronizado</b>.',0);
+    await nuvemRpc('rrb_sessao');
+    alerta('lg-info','A nuvem está respondendo. Digite seu usuário e senha e toque em <b>Entrar</b>.', 0);
   }catch(err){
     localStorage.setItem('rrbapp_erro', String(err && err.message || err));
-    alerta('lg-err','Não deu para baixar: '+esc(err.message||err), 0);
+    alerta('lg-err','Não deu para conectar: '+esc(err.message||err), 0);
     pintarDiagnostico(true);
-  }finally{ b.disabled=false; b.innerHTML='<i class="ti ti-cloud-download"></i>Baixar usuários agora'; }
+  }finally{ b.disabled=false; b.innerHTML='<i class="ti ti-cloud-download"></i>Testar a conexão'; }
 }
 function pintarDiagnostico(forcar){
   const partes=[];
@@ -1860,7 +2105,7 @@ async function limparAparelho(){
      escritório e voltam sozinhos na próxima sincronização. Continuar?`,
     async()=>{
       for(const s of STORES) await dbClear(s);
-      localStorage.removeItem(CFG_KEY); localStorage.removeItem(FILA_KEY); localStorage.removeItem(PULL_KEY); localStorage.removeItem('rrbapp_sessao');
+      localStorage.removeItem(CFG_KEY); localStorage.removeItem(FILA_KEY); localStorage.removeItem(PULL_KEY); localStorage.removeItem('rrbapp_sessao'); guardarCracha('');
       location.reload();
     });
 }
@@ -2296,10 +2541,29 @@ async function carimbar(fonte, m){
 /* ====================================================================== */
 /*                     ENVIO DAS IMAGENS PARA O STORAGE                    */
 /* ====================================================================== */
+/* O endereço de cada foto é só dela. Antes a pasta guardava apenas os 16
+   últimos caracteres do relatório: sumia o ano e, na Equipe III, também o mês
+   — a foto de 16/11 caía no lugar da de 16/10. E dois furos com o mesmo número
+   no mesmo relatório gravavam no mesmo arquivo. Agora a pasta leva o relatório
+   inteiro e o nome leva a identidade da foto e o instante em que foi tirada:
+   nenhuma foto nova consegue cair em cima de outra. */
+function stBase(fo){
+  const limpo = s => String(s||'').replace(/[^A-Za-z0-9_-]+/g,'-');
+  const rel = limpo(fo.relatorioUid || 'sem-relatorio');
+  const quando = (Date.parse(fo.dataHora) || 0).toString(36);
+  return `${rel}/furo-${String(fo.furoNum).padStart(3,'0')}-${limpo(fo.tipo)}-${limpo(fo.uid).slice(0,13)}-${quando}`;
+}
+/* Foto que já subiu continua no endereço antigo; a que ainda não subiu vai
+   para o endereço novo, mesmo que a ficha tenha guardado o antigo. */
+function stDestino(fo){ return (fo.enviada && fo.arquivo) || stCaminho(fo); }
+/* A ficha como ela está AGORA no aparelho. Enviar uma foto leva segundos, e
+   nesse meio tempo o escritório ou o próprio fiscal pode ter mexido nela. */
+async function fichaAgora(fo){
+  try{ return (fo && fo.id != null && await dbPeloId('fotos', fo.id)) || fo; }catch(e){ return fo; }
+}
 function stCaminho(fo){
   /* Uma pasta por relatório: mantém as fotos do mesmo dia/equipe juntas. */
-  const rel = String(fo.relatorioUid || 'sem-relatorio').slice(-16);
-  return `${rel}/furo-${String(fo.furoNum).padStart(3,'0')}-${fo.tipo}.jpg`;
+  return stBase(fo) + '.jpg';
 }
 /* Miniatura: a mesma foto carimbada, mas estreita. É ela que o escritório
    mostra na lista, na galeria e no documento — onde a foto sai com poucos
@@ -2307,8 +2571,7 @@ function stCaminho(fo){
    original, e é o que segura a conta de tráfego da nuvem: um dia de trabalho
    tem mil fotos, e cada vez que alguém abre o relatório elas descem de novo. */
 function stCaminhoMini(fo){
-  const rel = String(fo.relatorioUid || 'sem-relatorio').slice(-16);
-  return `${rel}/furo-${String(fo.furoNum).padStart(3,'0')}-${fo.tipo}-mini.jpg`;
+  return stBase(fo) + '-mini.jpg';
 }
 const MINI_LARGURA = 480;   /* a 47 mm no papel dá ~260 pontos por polegada */
 function stUrlPublica(caminho){
@@ -2384,9 +2647,10 @@ async function miniCompletar(fotos, jaTem){
   if(fez && TELA==='seq') seqRender();
 }
 async function stEnviar(caminho, dataUrl){
+  await garantirCracha();
   const r = await comPrazo((SYNC.url||'').replace(/\/+$/,'')+'/storage/v1/object/'+BUCKET+'/'+caminho, {
     method:'POST',
-    headers:{apikey:SYNC.key, Authorization:'Bearer '+SYNC.key, 'x-upsert':'true', 'Content-Type':'image/jpeg'},
+    headers:{apikey:SYNC.key, Authorization:'Bearer '+SYNC.key, 'x-rrb-token':CRACHA, 'x-upsert':'true', 'Content-Type':'image/jpeg'},
     body: dataUrlParaBlob(dataUrl)
   }, 120000);
   if(!r.ok) throw new Error('Envio da foto: HTTP '+r.status+' '+(await r.text()).slice(0,110));
@@ -2568,11 +2832,16 @@ async function seqSetCampo(uid, campo, valor){
 function seqExcluirFuro(uid, num){
   if(!pode('excluir')){ alerta('s-err', esc(avisoLimite('excluir'))); return; }
   confirmarSheet('Excluir furo '+num,
-    'O furo e as fotos dele saem deste aparelho <b>e do escritório</b> na próxima sincronização. Não dá para desfazer.',
+    'O furo e as fotos dele saem deste aparelho <b>e do sistema do escritório</b> na próxima sincronização. Eles continuam no banco de dados, e o escritório pode repor pela Lixeira.',
     async()=>{
       const todos = await dbGetAll('furos');
       const f = todos.find(x=>x.uid===uid);
       const fts = await seqFotosDe(uid);
+      const rot = `Furo ${num} · ${fmtData(f && f.data)} · ${(f && f.equipe)||''}`;
+      try{
+        for(const ft of fts) await guardarExcluido('fotos', ft, `${rot} · ${ft.tipo}`, 'furo excluído no celular');
+        if(f) await guardarExcluido('furos', f, rot, 'excluído no celular');
+      }catch(e){ alerta('s-err','Não deu para guardar uma cópia, então nada foi excluído: '+esc(e.message||e)); return; }
       for(const ft of fts){
         const im = await dbUm('imagens','fotoUid',ft.uid);
         if(im) await _rawDel('imagens', im.id);
@@ -2589,9 +2858,19 @@ function seqExcluirFuro(uid, num){
 function excluirRelatorio(uid){
   if(!pode('excluir')){ alerta('m-err', esc(avisoLimite('excluir'))); return; }
   confirmarSheet('Excluir relatório',
-    'O relatório, os furos e as fotos dele são apagados neste aparelho <b>e no escritório</b> na próxima sincronização. Não dá para desfazer.',
+    'O relatório, os furos e as fotos dele saem deste aparelho <b>e do sistema do escritório</b> na próxima sincronização. Eles continuam no banco de dados, e o escritório pode repor pela Lixeira.',
     async()=>{
       const furos = await relFuros(uid);
+      try{
+        const lote = novoUid(), mot = 'relatório excluído no celular';
+        const rr = (await dbGetAll('relatorios')).find(x=>x.uid===uid);
+        for(const f of furos){
+          const rot = `Furo ${f.num} · ${fmtData(f.data)} · ${f.equipe||''}`;
+          for(const ft of await seqFotosDe(f.uid)) await guardarExcluido('fotos', ft, `${rot} · ${ft.tipo}`, mot, lote);
+          await guardarExcluido('furos', f, rot, mot, lote);
+        }
+        if(rr) await guardarExcluido('relatorios', rr, `Relatório ${relCod(rr)} · ${fmtData(rr.data)} · ${rr.equipe||''}`, mot, lote);
+      }catch(e){ alerta('m-err','Não deu para guardar uma cópia, então nada foi excluído: '+esc(e.message||e)); return; }
       for(const f of furos){
         for(const ft of await seqFotosDe(f.uid)){
           const im = await dbUm('imagens','fotoUid',ft.uid);
@@ -2607,7 +2886,7 @@ function excluirRelatorio(uid){
       if(REL_ATUAL && REL_ATUAL.uid===uid) REL_ATUAL = null;
       await renderMeus();
       if(TELA==='seq') await seqRender();
-      alerta('m-ok','Relatório excluído.');
+      alerta('m-ok','Relatório excluído do sistema. Continua no banco de dados.');
       if(navigator.onLine && conectado()) sincronizar(true);
     });
 }
@@ -2867,9 +3146,9 @@ async function seqRecebeuFoto(input){
       enviada:false, url:'', arquivo:'',
       lancadoPor:ID.nome, dispositivo:ID.dispositivo
     };
-    registro.arquivo = stCaminho(registro);
     if(ja){ registro.uid = ja.uid; registro.id = ja.id; }
     else   { registro.uid = novoUid(); }
+    registro.arquivo = stCaminho(registro);      /* depende do uid: vem depois dele */
     registro._ts = Date.now(); registro._user = ID.nome || 'campo';
     const fotoUid = registro.uid;
 
@@ -2936,9 +3215,12 @@ async function completarCarimbos(quantas){
         dataHora:fo.dataHora, lat:fo.lat, lng:fo.lng, alt:fo.alt,
         heading:fo.heading, direcao:fo.direcao, indice:fo.indice, endereco:end, mapa
       });
+      /* enquanto buscava o endereço a foto pode ter subido ou sido refeita */
+      const atual = await fichaAgora(fo);
+      if(atual.enviada || atual.dataHora !== fo.dataHora || !(await dbPeloId('imagens', im.id))) continue;
       await _rawPut('imagens', {...im, carimbada:nova, completa:true});
       await miniGravar(fo.uid, nova);
-      await dbPut('fotos', {...fo, endereco:end, enderecoOk:true, temMapa:!!mapa});
+      await dbPut('fotos', {...atual, endereco:end, enderecoOk:true, temMapa:!!mapa});
       feitas++;
     }
   }catch(e){ console.warn(e); }
@@ -3276,7 +3558,8 @@ async function seqEnviarFotos(silencioso){
   }
   let ok = 0, falhas = 0;
   for(let i=0;i<pend.length;i++){
-    const fo = pend[i];
+    const fo = await fichaAgora(pend[i]);
+    if(fo.enviada && fo.url){ ok++; continue; }     /* o envio de fundo chegou antes */
     alerta('s-prog', `Enviando foto <b>${i+1}</b> de <b>${pend.length}</b>...
       <div class="barra"><div style="width:${Math.round((i/pend.length)*100)}%"></div></div>`, 0);
     try{
@@ -3297,7 +3580,8 @@ async function seqEnviarFotos(silencioso){
           await miniGravar(fo.uid, carimbada);   /* o carimbo mudou: a miniatura também */
         }catch(e){ console.warn('endereço adiado', e); }
       }
-      const url = await stEnviar(fo.arquivo || stCaminho(fo), carimbada);
+      const caminho = stDestino(fo);
+      const url = await stEnviar(caminho, carimbada);
       /* A miniatura viaja junto. Se falhar, a foto já está lá — o escritório
          só vai gastar um pouco mais para mostrá-la. */
       let urlMini = '', arquivoMini = '';
@@ -3305,8 +3589,10 @@ async function seqEnviarFotos(silencioso){
         arquivoMini = stCaminhoMini(fo);
         urlMini = await stEnviar(arquivoMini, await encolher(carimbada, MINI_LARGURA, 0.66));
       }catch(e){ console.warn('sem miniatura', e); urlMini = ''; arquivoMini = ''; }
-      await dbPut('fotos', {...fo, enviada:true, url, urlMini, arquivoMini,
-        enviadaEm:new Date().toISOString()});
+      const atual = await fichaAgora(fo);
+      if(atual.dataHora !== fo.dataHora){ falhas++; continue; }   /* foi tirada de novo: sobe a nova na próxima */
+      await dbPut('fotos', {...atual, endereco:fo.endereco, enderecoOk:fo.enderecoOk, temMapa:fo.temMapa,
+        enviada:true, url, urlMini, arquivoMini, arquivo:caminho, enviadaEm:new Date().toISOString()});
       /* Libera espaço. Depois de enviada, a foto inteira está guardada na nuvem
          e no escritório. No aparelho fica só o tamanho que o relatório do campo
          precisa (47 mm no papel) — é o que segura o app leve depois de semanas
@@ -3447,7 +3733,7 @@ async function enviarPendentes(){
       try{ im = await dbPeloId('imagens', id); }catch(e){}
       if(!im){ DRENO.puladas++; continue; }
 
-      const fo = fichas.get(im.fotoUid);
+      const fo = await fichaAgora(fichas.get(im.fotoUid));
       /* imagem órfã (o furo foi apagado): não tem para onde ir, só ocupa lugar */
       if(!fo){ await _rawDel('imagens', id); DRENO.puladas++; DRENO.bytes += tamanhoDe(im); continue; }
 
@@ -3525,7 +3811,7 @@ async function subirUmaFoto(fo, im){
     }catch(e){ /* sem endereço o carimbo vale do mesmo jeito */ }
   }
 
-  const caminho = fo.arquivo || stCaminho(fo);
+  const caminho = stDestino(fo);
   const url = await stEnviar(caminho, carimbada);
   if(!url) return false;
 
@@ -3538,8 +3824,10 @@ async function subirUmaFoto(fo, im){
   /* a miniatura local precisa existir ANTES de jogar os bytes fora */
   await garantirMini({...fo, urlMini}, {carimbada});
 
-  await dbPut('fotos', {...fo, enviada:true, url, urlMini, arquivoMini, arquivo:caminho,
-    enviadaEm:new Date().toISOString()});
+  const atual = await fichaAgora(fo);
+  if(atual.dataHora !== fo.dataHora) return false;    /* foi tirada de novo: os bytes novos ficam e sobem depois */
+  await dbPut('fotos', {...atual, endereco:fo.endereco, enderecoOk:fo.enderecoOk, temMapa:fo.temMapa,
+    enviada:true, url, urlMini, arquivoMini, arquivo:caminho, enviadaEm:new Date().toISOString()});
   return true;
 }
 
@@ -3961,7 +4249,7 @@ async function editarFuro(id){
    O aplicativo instalado é só a casca; a tela do app se atualiza sozinha a
    partir do endereço abaixo, que é só de leitura. Quem abre pelo navegador
    recebe o mesmo aviso, e basta recarregar a página. */
-const CANAL_APP = 'https://gedremsisep-lgtm.github.io/rr-barros-app/';
+const CANAL_APP = 'https://jevempreendimentos.github.io/rr-barros-app/';
 
 /* ------------------------------ TRAVA ---------------------------------
    Bloqueio do sistema por ordem do gestor. A chave é o arquivo bloqueio.json
@@ -4566,11 +4854,18 @@ async function baixarRelatorio(uid){
   try{
     await initDB();
     carregarCfg();
+    try{ await migrarNuvemLocal(); }catch(e){ console.warn('mudança de nuvem', e); }
     pintarQuem(); pintarChip();
     $('s-data').value=hoje();
     /* Puxa os usuários antes do login: senha trocada no escritório já vale aqui. */
-    if(conectado() && navigator.onLine){ try{ await baixar(); }catch(e){ console.warn('sem nuvem no login',e); } }
+    if(conectado() && navigator.onLine && CRACHA){ try{ await baixar(); }catch(e){ console.warn('sem nuvem no login',e); } }
     await restaurarSessao();
+    /* Aparelho que já estava logado antes da troca de nuvem precisa entrar uma vez
+       com internet. Sem internet ele segue trabalhando e o aviso fica no topo. */
+    let AVISO_LOGIN='';
+    if(USUARIO && conectado() && navigator.onLine && !CRACHA){
+      USUARIO=null; AVISO_LOGIN='Entre com seu usuário e senha uma vez, com internet, para voltar a enviar. O que está neste aparelho foi mantido.';
+    }
     await relMigrar();
     await preencherListas();
     /* O GPS e a bússola começam a trabalhar assim que o app abre, e não só
@@ -4611,22 +4906,12 @@ async function baixarRelatorio(uid){
     }, 3600000);
     if(pronto()){
       pintarQuem(); ir('inicio');
-      if(navigator.onLine) sincronizar(true);
-      setInterval(()=>{ if(!document.hidden) sincronizar(true); }, 60000);
-      /* o endereço das fotos vai sendo completado de fundo, sem atrapalhar */
-      setTimeout(completarCarimbos, 8000);
-      setInterval(()=>{ if(!document.hidden && navigator.onLine) completarCarimbos(2); }, 45000);
-      ligarAutoEsvaziar();
-      registrarDispositivo().catch(()=>{});
-      setTimeout(supBuscarComandos, 15000);
-      setInterval(()=>{ if(!document.hidden) supBuscarComandos(); }, 60000);
-      pintarTrava();
-      if(navigator.onLine) conferirTrava();
-      setInterval(()=>{ if(!document.hidden && navigator.onLine) conferirTrava(); }, 300000);
+      ligarRotinas();
     } else {
       mostrarLogin(); TELA='login';
+      if(AVISO_LOGIN) alerta('lg-info', AVISO_LOGIN, 0);
     }
-    window.addEventListener('online', ()=>{ pintarChip(); sincronizar(true); setTimeout(completarCarimbos, 3000);
+    window.addEventListener('online', ()=>{ pintarChip(); if(!pronto()) return; sincronizar(true); setTimeout(completarCarimbos, 3000);
       setTimeout(()=>autoEsvaziar('a internet voltou'), 6000); });
     window.addEventListener('offline', pintarChip);
   }catch(err){
@@ -4634,6 +4919,116 @@ async function baixarRelatorio(uid){
       `<div class="al ae show"><i class="ti ti-alert-circle"></i><span>Não foi possível iniciar o aplicativo
        (${esc(err.message||err)}). Feche e abra novamente.</span></div>`);
   }
+})();
+</script>
+<script>
+/* MUDANÇA DE ENDEREÇO (31/12/2026): o sistema agora mora na conta JeV.
+   O mesmo arquivo é publicado nos dois endereços. No aplicativo instalado e no
+   programa do Windows nada muda: os dados deles não dependem do endereço. No
+   navegador, quem abre o endereço antigo é levado ao novo só depois de enviar tudo
+   o que estava guardado aqui. Nada é apagado do endereço antigo. */
+(function(){
+  const ANTIGO = 'gedremsisep-lgtm.github.io', NOVO = 'https://jevempreendimentos.github.io/rr-barros-app/';
+  const APP = true, FILA = 'rrbapp_fila', TROCA = 'rrbapp_nuvem_empresas_v1';
+  const casca = ()=> typeof AndroidRRB !== 'undefined' || (typeof window.RRB_CASCA === 'object' && window.RRB_CASCA !== null);
+  if(casca()) return;
+  const b64 = s=>btoa(unescape(encodeURIComponent(s))), txt = s=>decodeURIComponent(escape(atob(s)));
+  const lista = k=>{ const v = JSON.parse(localStorage.getItem(k)||'[]'); return Array.isArray(v) ? v.length : NaN; };
+
+  /* ---- endereço novo: recebe o nome do computador e os dados do cabeçalho ---- */
+  if(location.host !== ANTIGO){
+    const m = /^#mudou=([A-Za-z0-9+\/=]+)$/.exec(location.hash);
+    if(!m) return;
+    history.replaceState(null, '', location.pathname + location.search);
+    if(!document.referrer.startsWith('https://'+ANTIGO+'/')) return;
+    (async()=>{
+      try{
+        const d = JSON.parse(txt(m[1]));
+        const limpo = (s,n)=>String(s||'').replace(/[<>"'&]/g,'').slice(0,n);
+        if(APP){
+          if(d.login && !localStorage.getItem('rrbapp_login_ultimo')) localStorage.setItem('rrbapp_login_ultimo', limpo(d.login,60));
+          if(d.aparelho && !ID.dispositivo){ ID.dispositivo = limpo(d.aparelho,60); salvarCfg(); }
+          return;
+        }
+        if(/^PC-[A-Z0-9]{2,8}$/.test(d.maq||'') && !localStorage.getItem('rrb_mudou_v1')) localStorage.setItem('rrb_maquina_v1', d.maq);
+        if(d.maqNome && !localStorage.getItem('rrb_maquina_nome_v1')) localStorage.setItem('rrb_maquina_nome_v1', limpo(d.maqNome,80));
+        if(d.login && !localStorage.getItem('rrb_ultimo_login')) localStorage.setItem('rrb_ultimo_login', limpo(d.login,60));
+        if(localStorage.getItem('rrb_mudou_v1')) return;
+        for(let i=0;i<60 && !(db && (await dbGetAll('config')).length);i++) await new Promise(r=>setTimeout(r,250));
+        const novo = {};
+        for(const k in CFG_PADRAO){
+          if(k==='id' || d.cfg==null || typeof d.cfg[k] !== 'string' || CFG[k] !== CFG_PADRAO[k]) continue;
+          if(/^logo/.test(k)){ if(/^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+\/=]+$/.test(d.cfg[k])) novo[k] = d.cfg[k]; }
+          else novo[k] = d.cfg[k].replace(/[<>]/g,'').slice(0,300);
+        }
+        if(Object.keys(novo).length){ await _rawPut('config', {...CFG, ...novo, id:1}); await cfgLoad(); }
+        localStorage.setItem('rrb_mudou_v1', '1');
+      }catch(e){ console.warn('mudança de endereço', e); }
+    })();
+    return;
+  }
+
+  /* ---- endereço antigo, no navegador ---- */
+  let zeros = 0, indo = false, pronto = false;
+  async function pendentes(){   /* null = ainda não dá para saber: fica onde está */
+    try{
+      if(!db || !localStorage.getItem(TROCA)) return null;
+      let n = lista(FILA) + lista(ATRASADOS_KEY);
+      if(APP){
+        const bytes = await uidsComBytes();
+        n += (await dbGetAll('fotos')).filter(f=>!f.deletado && !f.enviada && bytes.has(f.uid)).length;
+        if(DRENO.rodando) n++;
+      }
+      return Number.isFinite(n) ? n : null;
+    }catch(e){ return null; }
+  }
+  function ocupado(){
+    if(!USUARIO) return !!document.getElementById('lg-pass').value;
+    if(APP) return !podeTrocarAgora();
+    return [...document.querySelectorAll('.modal-overlay')].some(m=>getComputedStyle(m).display !== 'none')
+      || !['pg-dash','pg-hist','pg-lix','pg-aud'].some(i=>$(i) && $(i).classList.contains('on')) || Date.now()-SIS_MEXEU < 60000;
+  }
+  function levar(){
+    const d = {};
+    try{
+      if(APP){ d.login = localStorage.getItem('rrbapp_login_ultimo'); d.aparelho = ID.dispositivo; }
+      else {
+        d.maq = localStorage.getItem('rrb_maquina_v1'); d.maqNome = localStorage.getItem('rrb_maquina_nome_v1'); d.login = localStorage.getItem('rrb_ultimo_login');
+        d.cfg = {}; for(const k in CFG_PADRAO) if(k!=='id' && CFG[k] !== CFG_PADRAO[k]) d.cfg[k] = CFG[k];
+      }
+      const h = '#mudou=' + b64(JSON.stringify(d));
+      return h.length < 1500000 ? h : '';
+    }catch(e){ return ''; }
+  }
+  function ir_(){ indo = true; location.replace(NOVO + (APP ? '' : 'sistema.html') + levar()); }
+  function faixa(html, botao){
+    let f = document.getElementById('mudou-faixa');
+    if(!f){ f = document.createElement('div'); f.id = 'mudou-faixa'; document.body.appendChild(f);
+      f.style.cssText = 'position:fixed;left:0;right:0;bottom:0;z-index:2147483000;background:#0b4a8f;color:#fff;padding:12px 16px;font:14px/1.45 system-ui,Arial,sans-serif;text-align:center'; }
+    if(f.dataset.t === html) return;
+    f.dataset.t = html;
+    f.innerHTML = html + (botao ? ' <button type="button" style="margin-left:10px;padding:7px 14px;border:0;border-radius:7px;font-weight:700;background:#fff;color:#0b4a8f">Abrir o endereço novo</button>' : '');
+    if(botao) f.querySelector('button').onclick = ()=>{ pendentes().then(n=>{ if(n===0) ir_(); }); };
+  }
+  async function passo(){
+    if(casca()) return;
+    if(indo || document.hidden || !navigator.onLine) { zeros = 0; return; }
+    const n = await pendentes();
+    if(n === null) return;
+    if(n > 0){
+      zeros = 0;
+      faixa('O sistema mudou de endereço. ' + (USUARIO ? 'Enviando o que ficou guardado aqui (' : 'Entre com seu usuário para enviar o que ficou guardado aqui (') + n + '). Depois o endereço novo abre sozinho.', false);
+      return;
+    }
+    faixa('O sistema mudou de endereço. O novo abre sozinho em instantes; entre lá com o mesmo usuário e senha.', true);
+    if(ocupado()){ zeros = 0; return; }
+    if(++zeros >= 3 && !pronto){
+      pronto = true;   /* só sai se o endereço novo estiver mesmo no ar */
+      try{ const r = await fetch(NOVO + 'bloqueio.json?t=' + Date.now(), {cache:'no-store'}); if(r.ok && (await pendentes()) === 0 && !ocupado()) return ir_(); }catch(e){}
+      pronto = false; zeros = 0;
+    }
+  }
+  setInterval(passo, 2000);
 })();
 </script>
 </body>
